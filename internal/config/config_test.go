@@ -3,8 +3,10 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/kopecmaciej/vi-mongo/internal/util"
 	"gopkg.in/yaml.v3"
 )
 
@@ -299,6 +301,98 @@ func TestReadOnlyOptionRoundTrip(t *testing.T) {
 	plain := &MongoConfig{Name: "dev"}
 	if *plain.GetOptions().ReadOnly {
 		t.Error("Expected connections without the option to be writable")
+	}
+}
+
+func TestGetUri_PasswordFromEnv(t *testing.T) {
+	t.Setenv("VI_MONGO_TEST_PASS", "s3cret")
+	m := &MongoConfig{Host: "h", Port: 27017, Username: "u", Password: "${VI_MONGO_TEST_PASS}"}
+	if got, want := m.GetUri(), "mongodb://u:s3cret@h:27017/"; got != want {
+		t.Errorf("GetUri() = %s, want %s", got, want)
+	}
+}
+
+func TestGetUri_PasswordFromEnvIsEscaped(t *testing.T) {
+	t.Setenv("VI_MONGO_TEST_PASS", "p@ss/w:rd +?#")
+	m := &MongoConfig{Host: "h", Port: 1, Username: "u", Password: "${VI_MONGO_TEST_PASS}"}
+	if got, want := m.GetUri(), "mongodb://u:p%40ss%2Fw%3Ard%20%2B%3F%23@h:1/"; got != want {
+		t.Errorf("GetUri() = %s, want %s", got, want)
+	}
+}
+
+func TestGetUri_UriPasswordFromEnv(t *testing.T) {
+	t.Setenv("VI_MONGO_TEST_PASS", "s3cret")
+	cases := map[string]string{
+		"mongodb://root:${VI_MONGO_TEST_PASS}@h:27018/db?authSource=admin": "mongodb://root:s3cret@h:27018/db?authSource=admin",
+		"mongodb://root:${VI_MONGO_TEST_PASS}@h1:1,h2:2/db":                "mongodb://root:s3cret@h1:1,h2:2/db",
+		"mongodb://root:$VI_MONGO_TEST_PASS@h:27018/db":                    "mongodb://root:$VI_MONGO_TEST_PASS@h:27018/db",
+		"mongodb://root:pa${VI_MONGO_TEST_PASS}@h:27018/db":                "mongodb://root:pa${VI_MONGO_TEST_PASS}@h:27018/db",
+		"mongodb://h:27018/db?x=${VI_MONGO_TEST_PASS}@y":                   "mongodb://h:27018/db?x=${VI_MONGO_TEST_PASS}@y",
+	}
+	for in, want := range cases {
+		if got := (&MongoConfig{Uri: in}).GetUri(); got != want {
+			t.Errorf("GetUri(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestGetSafeUri_EnvVarShownPasswordMasked(t *testing.T) {
+	cases := map[*MongoConfig]string{
+		{Uri: "mongodb://root:${VI_MONGO_TEST_PASS}@h:27018/db"}:               "mongodb://root:${VI_MONGO_TEST_PASS}@h:27018/db",
+		{Uri: "mongodb://root:s3cret@h:27018/db"}:                              "mongodb://root:********@h:27018/db",
+		{Host: "h", Port: 1, Username: "u", Password: "${VI_MONGO_TEST_PASS}"}: "mongodb://u:${VI_MONGO_TEST_PASS}@h:1/",
+		{Host: "h", Port: 1, Username: "u", Password: "$ecr3t!"}:               "mongodb://u:********@h:1/",
+	}
+	for m, want := range cases {
+		if got := m.GetSafeUri(); got != want {
+			t.Errorf("GetSafeUri() = %s, want %s", got, want)
+		}
+	}
+}
+
+func TestCheckEnvVars(t *testing.T) {
+	t.Setenv("VI_MONGO_TEST_URI", "mongodb://h")
+	ok := []*MongoConfig{
+		{Uri: "$VI_MONGO_TEST_URI"},
+		{Host: "h", Username: "u", Password: "$UNSET_VI_MONGO_VAR"}, // literal password
+	}
+	for _, m := range ok {
+		if err := m.CheckEnvVars(); err != nil {
+			t.Errorf("CheckEnvVars(%+v) = %v, want nil", m, err)
+		}
+	}
+	missing := []*MongoConfig{
+		{Uri: "${UNSET_VI_MONGO_VAR}"},
+		{Host: "h", Username: "u", Password: "${UNSET_VI_MONGO_VAR}"},
+		{Uri: "mongodb://u:${UNSET_VI_MONGO_VAR}@h/db"},
+	}
+	for _, m := range missing {
+		err := m.CheckEnvVars()
+		if err == nil || !strings.Contains(err.Error(), "UNSET_VI_MONGO_VAR is not set") {
+			t.Errorf("CheckEnvVars(%+v) = %v, want missing var error", m, err)
+		}
+	}
+}
+
+func TestPasswordEnvVarSkipsEncryption(t *testing.T) {
+	key, err := util.GenerateEncryptionKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := EncryptionKey
+	EncryptionKey = key
+	t.Cleanup(func() { EncryptionKey = old })
+
+	cfg := &Config{Connections: []MongoConfig{{Name: "c", Password: "${UNSET_VI_MONGO_VAR}"}}}
+	conn, err := cfg.GetConnectionByName("c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn.Password != "${UNSET_VI_MONGO_VAR}" {
+		t.Errorf("Password = %q, want it untouched", conn.Password)
+	}
+	if PasswordEnvVar("$ecr3t") != "" || PasswordEnvVar("$UNSET_VI_MONGO_VAR") != "" || PasswordEnvVar("${UNSET_VI_MONGO_VAR}") != "UNSET_VI_MONGO_VAR" {
+		t.Error("PasswordEnvVar must only match ${VAR}")
 	}
 }
 

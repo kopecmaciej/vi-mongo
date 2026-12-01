@@ -59,7 +59,8 @@ If you are using [Neovim](https://neovim.io/) you can install the plugin from [n
   selected in config file or add/modify easily.
 - **Environment Variable URIs**: Connection URLs can reference environment
   variables (e.g. `$MONGODB_URI`), making it safe to commit config files to
-  version control.
+  version control. Passwords can do the same with `${VAR}` (braces required,
+  e.g. `mongodb://user:${MONGO_PASS}@host`).
 
 ## List of features to be implemented
 
