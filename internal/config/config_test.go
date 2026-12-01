@@ -312,6 +312,14 @@ func TestGetUri_PasswordFromEnv(t *testing.T) {
 	}
 }
 
+func TestGetUri_PasswordFromEnvIsEscaped(t *testing.T) {
+	t.Setenv("VI_MONGO_TEST_PASS", "p@ss/w:rd +?#")
+	m := &MongoConfig{Host: "h", Port: 1, Username: "u", Password: "${VI_MONGO_TEST_PASS}"}
+	if got, want := m.GetUri(), "mongodb://u:p%40ss%2Fw%3Ard%20%2B%3F%23@h:1/"; got != want {
+		t.Errorf("GetUri() = %s, want %s", got, want)
+	}
+}
+
 func TestGetUri_UriPasswordFromEnv(t *testing.T) {
 	t.Setenv("VI_MONGO_TEST_PASS", "s3cret")
 	cases := map[string]string{

@@ -417,7 +417,9 @@ func (m *MongoConfig) GetUri() string {
 	}
 	if before, pass, after, ok := splitUriPassword(uri); ok {
 		if name := PasswordEnvVar(pass); name != "" {
-			return before + os.Getenv(name) + after
+			// QueryEscape turns spaces into '+', which Mongo reads as a literal '+'
+			escaped := strings.ReplaceAll(url.QueryEscape(os.Getenv(name)), "+", "%20")
+			return before + escaped + after
 		}
 	}
 	return uri
