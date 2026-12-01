@@ -31,7 +31,7 @@ func (m *Client) Connect() error {
 	}
 
 	uri := m.Config.GetUri()
-	if m.Config.Password != "" && config.EncryptionKey != "" && !config.IsEnvVar(m.Config.Password) {
+	if m.Config.Password != "" && config.EncryptionKey != "" && config.PasswordEnvVar(m.Config.Password) == "" {
 		password, err := util.DecryptPassword(m.Config.Password, config.EncryptionKey)
 		if err != nil {
 			return err

@@ -21,10 +21,10 @@ const (
 	FileMode   = 0600
 )
 
-var LogPath = filepath.Join(os.TempDir(), "vi-mongo.log")
-
 var (
-	EncryptionKey = ""
+	LogPath          = filepath.Join(os.TempDir(), "vi-mongo.log")
+	EncryptionKey    = ""
+	passwordEnvRegex = regexp.MustCompile(`^\$\{(\w+)\}$`) // ${VAR}
 )
 
 type MongoOptions struct {
@@ -237,7 +237,7 @@ func (c *Config) AddConnection(mongoConfig *MongoConfig) error {
 		}
 	}
 
-	if EncryptionKey != "" && mongoConfig.Password != "" && !IsEnvVar(mongoConfig.Password) {
+	if EncryptionKey != "" && mongoConfig.Password != "" && PasswordEnvVar(mongoConfig.Password) == "" {
 		log.Info().Msgf("Encrypting connection: %s", mongoConfig.Name)
 		encryptedPass, err := util.EncryptPassword(mongoConfig.Password, EncryptionKey)
 		if err != nil {
@@ -277,7 +277,7 @@ func (c *Config) AddConnectionFromUri(mongoConfig *MongoConfig) error {
 	}
 	mongoConfig.Port = intPort
 	mongoConfig.Database = parsedConf.DB
-	if parsedConf.Password != "" && EncryptionKey != "" && !IsEnvVar(parsedConf.Password) {
+	if parsedConf.Password != "" && EncryptionKey != "" && PasswordEnvVar(parsedConf.Password) == "" {
 		mongoConfig.Password = parsedConf.Password
 		mongoConfig.Uri = mongoConfig.GetSafeUri()
 	}
@@ -313,7 +313,7 @@ func (c *Config) UpdateConnection(originalName string, mongoConfig *MongoConfig)
 	found := false
 	for i, connection := range c.Connections {
 		if connection.Name == originalName {
-			if mongoConfig.Password != "" && EncryptionKey != "" && !IsEnvVar(mongoConfig.Password) {
+			if mongoConfig.Password != "" && EncryptionKey != "" && PasswordEnvVar(mongoConfig.Password) == "" {
 				encryptedPass, err := util.EncryptPassword(mongoConfig.Password, EncryptionKey)
 				if err != nil {
 					return fmt.Errorf("failed to encrypt password: %w", err)
@@ -363,7 +363,7 @@ func (c *Config) UpdateConnectionFromUri(originalName string, mongoConfig *Mongo
 	}
 	mongoConfig.Port = intPort
 	mongoConfig.Database = parsedConf.DB
-	if parsedConf.Password != "" && EncryptionKey != "" && !IsEnvVar(parsedConf.Password) {
+	if parsedConf.Password != "" && EncryptionKey != "" && PasswordEnvVar(parsedConf.Password) == "" {
 		mongoConfig.Password = parsedConf.Password
 		mongoConfig.Uri = mongoConfig.GetSafeUri()
 	}
@@ -376,7 +376,7 @@ func (c *Config) GetConnectionByName(name string) (*MongoConfig, error) {
 		if connection.Name == name {
 			// Return a copy with decrypted password if needed
 			conn := connection
-			if conn.Password != "" && EncryptionKey != "" && !IsEnvVar(conn.Password) {
+			if conn.Password != "" && EncryptionKey != "" && PasswordEnvVar(conn.Password) == "" {
 				decryptedPass, err := util.DecryptPassword(conn.Password, EncryptionKey)
 				if err != nil {
 					log.Warn().Err(err).Msg("Failed to decrypt password")
@@ -416,15 +416,14 @@ func (m *MongoConfig) GetUri() string {
 		return os.ExpandEnv(uri)
 	}
 	if before, pass, after, ok := splitUriPassword(uri); ok {
-		if name := passwordEnvVar(pass); name != "" {
+		if name := PasswordEnvVar(pass); name != "" {
 			return before + os.Getenv(name) + after
 		}
 	}
 	return uri
 }
 
-// CheckEnvVars returns an error if the URI or password references env vars
-// that aren't set.
+// CheckEnvVars returns an error if the ENV variable is not set.
 func (m *MongoConfig) CheckEnvVars() error {
 	uri := m.rawUri()
 	var missing []string
@@ -437,7 +436,7 @@ func (m *MongoConfig) CheckEnvVars() error {
 	if isUriEnvVar(uri) {
 		os.Expand(uri, check)
 	} else if _, pass, _, ok := splitUriPassword(uri); ok {
-		if name := passwordEnvVar(pass); name != "" {
+		if name := PasswordEnvVar(pass); name != "" {
 			check(name)
 		}
 	}
@@ -461,16 +460,8 @@ func (m *MongoConfig) rawUri() string {
 	return uri + m.authSourceQuery()
 }
 
-// Braces are required so literal passwords like "$ecret" keep working.
-var passwordEnvRegex = regexp.MustCompile(`^\$\{(\w+)\}$`)
-
-// IsEnvVar checks if a password is a ${VAR} reference. It's purely syntactic
-// (never depends on the environment), so such passwords are never encrypted.
-func IsEnvVar(s string) bool {
-	return passwordEnvVar(s) != ""
-}
-
-func passwordEnvVar(s string) string {
+// PasswordEnvVar returns VAR if the password is a ${VAR} reference, else "".
+func PasswordEnvVar(s string) string {
 	if match := passwordEnvRegex.FindStringSubmatch(s); match != nil {
 		return match[1]
 	}
@@ -478,7 +469,6 @@ func passwordEnvVar(s string) string {
 }
 
 // isUriEnvVar checks if the whole URI is an env var reference ($MONGODB_URI).
-// A real URI can't start with '$', so no literal fallback is needed.
 func isUriEnvVar(uri string) bool {
 	return strings.HasPrefix(strings.TrimSpace(uri), "$")
 }
@@ -511,7 +501,7 @@ func (m *MongoConfig) authSourceQuery() string {
 // GetDecryptedUri returns the URI with decrypted password if encryption is enabled
 func (m *MongoConfig) GetDecryptedUri() string {
 	uri := m.GetUri()
-	if m.Uri != "" || m.Username == "" || m.Password == "" || EncryptionKey == "" || IsEnvVar(m.Password) {
+	if m.Uri != "" || m.Username == "" || m.Password == "" || EncryptionKey == "" || PasswordEnvVar(m.Password) != "" {
 		return uri
 	}
 
@@ -531,7 +521,7 @@ func (m *MongoConfig) GetSafeUri() string {
 	if isUriEnvVar(uri) {
 		return uri
 	}
-	if _, pass, _, ok := splitUriPassword(uri); ok && IsEnvVar(pass) {
+	if _, pass, _, ok := splitUriPassword(uri); ok && PasswordEnvVar(pass) != "" {
 		return uri
 	}
 	return util.HidePasswordInUri(uri)

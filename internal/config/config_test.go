@@ -383,8 +383,8 @@ func TestPasswordEnvVarSkipsEncryption(t *testing.T) {
 	if conn.Password != "${UNSET_VI_MONGO_VAR}" {
 		t.Errorf("Password = %q, want it untouched", conn.Password)
 	}
-	if IsEnvVar("$ecr3t") || IsEnvVar("$UNSET_VI_MONGO_VAR") || !IsEnvVar("${UNSET_VI_MONGO_VAR}") {
-		t.Error("IsEnvVar must only match ${VAR}")
+	if PasswordEnvVar("$ecr3t") != "" || PasswordEnvVar("$UNSET_VI_MONGO_VAR") != "" || PasswordEnvVar("${UNSET_VI_MONGO_VAR}") != "UNSET_VI_MONGO_VAR" {
+		t.Error("PasswordEnvVar must only match ${VAR}")
 	}
 }
 
