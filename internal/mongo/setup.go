@@ -26,8 +26,12 @@ func (m *Client) Connect() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(m.Config.Timeout)*time.Second)
 	defer cancel()
 
+	if err := m.Config.CheckEnvVars(); err != nil {
+		return err
+	}
+
 	uri := m.Config.GetUri()
-	if m.Config.Password != "" && config.EncryptionKey != "" {
+	if m.Config.Password != "" && config.EncryptionKey != "" && !config.IsEnvVar(m.Config.Password) {
 		password, err := util.DecryptPassword(m.Config.Password, config.EncryptionKey)
 		if err != nil {
 			return err
